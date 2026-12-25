@@ -1,5 +1,10 @@
 import std.text
 
+test shell_command_and_arguments {
+    parser = for_language("sh")
+    check_tokens(parser, "  echo copied", ["echo"], [Token.Function])
+}
+
 test modes_document {
     parser = for_language("rust")
     text = "ą = r#\"🚀\nβ\"#"

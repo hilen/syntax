@@ -117,6 +117,9 @@ word_kind(language: Text, word: Text, previous: Text, head: Bool, next: U8, foll
     if language == "Markdown" {
         return None
     }
+    if language == "Shell" and head and next != '=' and not keyword(language, word) {
+        return Some(Function)
+    }
     if language == "HTML" or language == "XML" {
         if next == '=' {
             return Some(Parameter)
