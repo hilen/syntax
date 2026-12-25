@@ -1,0 +1,149 @@
+import std.text
+
+check_tokens(parser: CodeHighlighter, text: Text, pieces: [Text], kinds: [Token]) {
+    runs = parser.display_runs(text)
+    expect(runs.count == pieces.count)
+    expect(runs.count == kinds.count)
+    for i = 0..runs.count {
+        item = runs[i]
+        expect(text.part(item.start, item.end - 1) == pieces[i])
+        expect(item.kind == kinds[i])
+    }
+}
+
+test reference_diff_rows {
+    open = letter(123)
+    close = letter(125)
+    rows = [
+        "/* The sum of 2 numbers."
+        "   let total = a + b; is the whole body."
+        "   It never fails. */"
+        "fn sum(a: u32) -> u32 " + open
+        "    a + 1 // adds one"
+        "fn sum(a: u32, b: u32) -> u32 " + open
+        "    println!(\"" + open + "a" + close + " + " + open + "b" + close + "\");"
+        "    a + b // adds both"
+        close.clone()
+    ]
+    carried = [1 1 1 4 3 5 6 2 0]
+    alone = [1 3 1 4 3 5 6 2 0]
+    old = for_file("src/sum.rs")
+    new = old.clone()
+    fresh = old.clone()
+    for i = 0..rows.count {
+        fresh.reset()
+        standalone = fresh.display_runs(rows[i])
+        expect(standalone.count == alone[i])
+        if i < 5 or i == 8 {
+            expect(old.display_runs(rows[i]).count == carried[i])
+        }
+        if i < 3 or i > 4 {
+            tokens = new.display_runs(rows[i])
+            expect(tokens.count == carried[i])
+            if i < 3 {
+                expect(tokens[0].kind == Token.Comment)
+                expect(tokens[0].start == 0 and tokens[0].end == rows[i].size)
+            }
+        }
+    }
+    fresh.reset()
+    check_tokens(fresh, rows[1], ["let" "=" "+"], [Token.Keyword Token.Keyword Token.Keyword])
+    check_tokens(fresh, rows[3], ["fn" "sum" "u32" "u32"], [Token.Keyword Token.Function Token.Keyword Token.Keyword])
+    check_tokens(fresh, rows[6], ["println!" "\"" open + "a" + close " + " open + "b" + close "\""], [Token.Function Token.String Token.Constant Token.String Token.Constant Token.String])
+    expect(fresh.scopes.count == 1 and fresh.scopes[0].start == 13 and fresh.scopes[0].end == 24)
+}
+
+test reference_operators {
+    rust = for_language("rust")
+    text = "a+=b && c!=d || x..=y => z?; // +"
+    check_tokens(rust, text, ["+=" "&&" "!=" "||" "..=" "=>" "?" "// +"], [Token.Keyword Token.Keyword Token.Keyword Token.Keyword Token.Keyword Token.Keyword Token.Keyword Token.Comment])
+    colors = rust.display_runs("x = a + b")
+    expect(colors.count == 2 and colors[0].start == 2 and colors[1].start == 6)
+    for item in colors {
+        expect(item.light == "#8250df" and item.dark == "#c678dd")
+    }
+    check_tokens(rust, "x!=y /* = */ + \"x!=y\"", ["!=" "/* = */" "+" "\"x!=y\""], [Token.Keyword Token.Comment Token.Keyword Token.String])
+}
+
+test reference_multiline {
+    rust = for_file("code.rs")
+    comment = "/* a /* b */\nlet x */"
+    value = "\"text\n   still text\""
+    code = comment + " let after = " + value + "; // tail"
+    check_tokens(rust, code, [comment "let" "=" value "// tail"], [Token.Comment Token.Keyword Token.Keyword Token.String Token.Comment])
+    expect(rust.scopes.count == 3)
+    expect(rust.scopes[0].end == comment.size and rust.scopes[0].comment)
+    expect(rust.scopes[1].end == code.size - 9 and not rust.scopes[1].comment)
+    expect(rust.scopes[2].end == code.size + 1 and rust.scopes[2].comment)
+    check_tokens(rust, "\"a\\n+b\"", ["\"a" "\\n" "+b\""], [Token.String Token.Constant Token.String])
+    expect(rust.scopes.count == 1 and rust.scopes[0].end == 7)
+    check_tokens(rust, "r##\"a\"#\n// b\"##", ["r" "##\"a\"#\n// b\"##"], [Token.Keyword Token.String])
+    expect(rust.scopes.count == 1 and rust.scopes[0].start == 1)
+}
+
+test reference_file_rows {
+    make = for_file("Makefile")
+    check_tokens(make, "build: main.o # links the app", ["build" ":" "main.o " "# links the app"], [Token.Function Token.Keyword Token.String Token.Comment])
+    tsx = for_file("web/x.tsx")
+    row = "const row = <Row count=" + letter(123) + "3" + letter(125) + " />; // a view"
+    check_tokens(tsx, row, ["const" "=" "Row" "count" "=" "3" "// a view"], [Token.Keyword Token.Keyword Token.Type Token.Constant Token.Keyword Token.Number Token.Comment])
+    toml = for_file("conf.toml")
+    check_tokens(toml, "name = \"banda\" # the app", ["name" "\"banda\"" "# the app"], [Token.Type Token.String Token.Comment])
+    plain = for_file("notes.unknown")
+    expect(plain.display_runs("let plain = 1; // no language, no color").is_empty)
+}
+
+test reference_format_state {
+    rust = for_file("code.rs")
+    value = letter(123) + "value:?" + letter(125)
+    check_tokens(rust, "println!(", ["println!"], [Token.Function])
+    check_tokens(rust, "    \"line", ["\"line"], [Token.String])
+    copy = rust.clone()
+    check_tokens(copy, value + "\");", [value "\""], [Token.Constant Token.String])
+    expect(copy.scopes.count == 1 and copy.scopes[0].start == 0 and copy.scopes[0].end == value.size + 1)
+    rust.reset()
+    text = "\"" + value + "\""
+    check_tokens(rust, text, [text.clone()], [Token.String])
+    tail = "\n\"line\n" + value + "\");\nlet x = 1;"
+    compare_display_parse(rust, "println!(" + tail, 4)
+    compare_display_parse(rust, "f(" + tail, 3)
+    compare_display_parse(rust, "println!(" + tail, 3)
+    compare_display_parse(rust, "println!(" + tail, 0)
+}
+
+test reference_style_and_scopes {
+    rust = for_file("src/main.rs")
+    code = "fn main() " + letter(123) + " let s = \"a\"; " + letter(125) + " // go"
+    check_tokens(rust, code, ["fn" "main" "let" "=" "\"a\"" "// go"], [Token.Keyword Token.Function Token.Keyword Token.Keyword Token.String Token.Comment])
+    runs = rust.display_runs("let s = \"ab\"; // c")
+    expect(runs.count == 4 and runs[3].end == 18)
+    expect(runs[2].light == "#2e7d32" and runs[2].dark == "#98c379")
+    expect(runs[3].light == "#6b7280" and runs[3].dark == "#7c8696")
+    expect(rust.scopes.count == 2)
+    expect(rust.scopes[0].start == 8 and rust.scopes[0].end == 12 and not rust.scopes[0].comment)
+    expect(rust.scopes[1].start == 14 and rust.scopes[1].end == 19 and rust.scopes[1].comment)
+    python = for_file("test.py")
+    colors = python.display_parse("s = \"\"\"a\n# b\nc\"\"\" # tail")
+    expect(colors.count == 3)
+    expect(colors[0].kind == Token.Keyword and colors[0].start == 2 and colors[0].end == 3)
+    expect(colors[1].kind == Token.String and colors[1].start == 4 and colors[1].end == 17)
+    expect(colors[2].kind == Token.Comment)
+}
+
+compare_display_parse(parser: CodeHighlighter, text: Text, changed: I64) {
+    actual = parser.display_parse(text)
+    fresh = for_language(parser.language)
+    expected = fresh.display_parse(text)
+    expect(parser.reparsed_lines == changed)
+    expect(actual.count == expected.count)
+    for i = 0..actual.count {
+        expect(actual[i].start == expected[i].start and actual[i].end == expected[i].end)
+        expect(actual[i].kind == expected[i].kind)
+        expect(actual[i].light == expected[i].light and actual[i].dark == expected[i].dark)
+    }
+    expect(parser.scopes.count == fresh.scopes.count)
+    for i = 0..parser.scopes.count {
+        expect(parser.scopes[i].start == fresh.scopes[i].start and parser.scopes[i].end == fresh.scopes[i].end)
+        expect(parser.scopes[i].comment == fresh.scopes[i].comment)
+    }
+}

@@ -1,0 +1,46 @@
+import std.text
+
+hex_digit(c: U8) = digit(c) or (c >= 'A' and c <= 'F') or (c >= 'a' and c <= 'f')
+
+rust_escape_end(source: Text, start: I64) {
+    c = peek(source, start + 1)
+    if c == 34 or c == 39 or c == 92 or c == 'n' or c == 'r' or c == 't' or c == '0' {
+        return start + 2
+    }
+    if c == 'x' and hex_digit(peek(source, start + 2)) and hex_digit(peek(source, start + 3)) {
+        return start + 4
+    }
+    if c == 'u' and peek(source, start + 2) == 123 {
+        at = start + 3
+        while at < start + 9 and hex_digit(peek(source, at)) { at++ }
+        if at > start + 3 and peek(source, at) == 125 {
+            return at + 1
+        }
+    }
+    start
+}
+
+placeholder_end(source: Text, start: I64) {
+    at = start + 1
+    if peek(source, at) == source.byte(start) {
+        return at + 1
+    }
+    if source.byte(start) != 123 {
+        return start
+    }
+    while name_byte(peek(source, at)) { at++ }
+    if peek(source, at) == ':' {
+        at++
+        while at < source.size and source.byte(at) != 125 {
+            c = source.byte(at)
+            if c == 123 or c == 34 or c == 10 or c == 92 {
+                return start
+            }
+            at++
+        }
+    }
+    if peek(source, at) == 125 {
+        return at + 1
+    }
+    start
+}

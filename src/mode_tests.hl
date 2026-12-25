@@ -1,0 +1,34 @@
+import std.text
+
+test modes_document {
+    parser = for_language("rust")
+    text = "ą = r#\"🚀\nβ\"#"
+    lines = parser.parse(text)
+    expect(lines.count == 2 and lines[0].kind == Token.String)
+    expect(lines[0].start == 5 and lines[0].end == 13)
+    expect(lines[1].start == 13 and lines[1].end == text.size)
+    expect(parser.scopes.count == 2 and parser.scopes[0].start == 5)
+    display = parser.display_parse(text)
+    expect(parser.reparsed_lines == 0)
+    expect(display.count == 3 and display[0].start == 3 and display[0].end == 4)
+    expect(display[1].start == 5 and display[1].end == 6)
+    expect(display[2].start == 6 and display[2].end == text.size)
+    expect(parser.scopes.count == 1 and parser.scopes[0].start == 6 and parser.scopes[0].end == text.size)
+    compare_parse(parser, text, 0)
+    compare_display_parse(parser, "// 🚀\n" + text, 1)
+}
+
+test modes_stream {
+    parser = for_language("rust")
+    expect(parser.runs("/* open").count == 1)
+    expect(parser.display_parse("x = 1").count == 2)
+    check_tokens(parser, "🚀 */ x = 1", ["🚀 */" "=" "1"], [Token.Comment Token.Keyword Token.Number])
+    expect(parser.scopes.count == 1 and parser.scopes[0].end == 7)
+    expect(parser.display_runs("/*").count == 1)
+    expect(parser.runs("*/ x = 1").count == 2)
+    expect(parser.runs("/*").count == 1)
+    parser.language = language_for_name("py")
+    check_tokens(parser, "def f():", ["def" "f"], [Token.Keyword Token.Function])
+    compare_display_parse(parser, "x = 1", 1)
+    compare_parse(parser, "x = 1", 0)
+}

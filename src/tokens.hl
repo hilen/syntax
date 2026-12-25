@@ -1,0 +1,209 @@
+import std.text
+
+ParsedLine {
+    add(start: I64, end: I64, kind: Token) {
+        paint(start, end, kind)
+        if kind == Token.Comment or kind == Token.String {
+            scope(start, end, kind)
+        }
+    }
+
+    scope(start: I64, end: I64, kind: Token) {
+        limit = end
+        if end == source.size and not source.ends_with("\n") and not after.closer.is_empty {
+            limit++
+        }
+        scopes.append(Span { start: start end: limit kind: kind })
+    }
+
+    paint(start: I64, end: I64, kind: Token) {
+        if start >= end {
+            return
+        }
+        tokens.append(Span { start: start end: end kind: kind })
+    }
+}
+
+emit_color(colors: [TextColor], start: I64, end: I64, kind: Token, merge: Bool) {
+    last = colors.count - 1
+    if merge and last >= 0 and colors[last].kind == kind and colors[last].end == start {
+        colors[last].end = end
+        return
+    }
+    pair = kind {
+        Comment { ["#6b7280" "#7c8696"] }
+        String { ["#2e7d32" "#98c379"] }
+        Number { ["#b45309" "#d19a66"] }
+        Constant { ["#b45309" "#d19a66"] }
+        Keyword { ["#8250df" "#c678dd"] }
+        Function { ["#0969da" "#61afef"] }
+        Parameter { ["#8c4a2f" "#c9917a"] }
+        Type { ["#0e7490" "#56b6c2"] }
+        Inserted { ["#16a34a" "#22c55e"] }
+        Deleted { ["#dc2626" "#ef4444"] }
+    }
+    colors.append(TextColor {
+        start: start
+        end: end
+        kind: kind
+        light: pair[0].clone()
+        dark: pair[1].clone()
+    })
+}
+
+peek(text: Text, at: I64) -> U8 {
+    if at < text.size {
+        return text.byte(at)
+    }
+    0
+}
+
+digit(c: U8) = c >= '0' and c <= '9'
+
+capital(c: U8) = c >= 'A' and c <= 'Z'
+
+name_byte(c: U8) = capital(c) or digit(c) or (c >= 'a' and c <= 'z') or c == '_' or c >= 128
+
+skip_space(text: Text, start: I64) {
+    at = start
+    while peek(text, at) == ' ' or peek(text, at) == 9 { at++ }
+    at
+}
+
+number_end(text: Text, start: I64, math: Bool) {
+    at = start
+    while digit(peek(text, at)) or (not math and peek(text, at) == '_') { at++ }
+    if peek(text, at) == '.' and digit(peek(text, at + 1)) {
+        at++
+        while digit(peek(text, at)) { at++ }
+    }
+    if peek(text, at) == 'e' or peek(text, at) == 'E' {
+        next = at + 1
+        if peek(text, next) == '+' or peek(text, next) == '-' {
+            next++
+        }
+        if digit(peek(text, next)) {
+            at = next
+            while digit(peek(text, at)) { at++ }
+        }
+    }
+    if math {
+        if peek(text, at) == 'i' and not name_byte(peek(text, at + 1)) {
+            at++
+        }
+    } else {
+        while name_byte(peek(text, at)) { at++ }
+    }
+    at
+}
+
+word_kind(language: Text, word: Text, previous: Text, head: Bool, next: U8, following: U8) -> Token? {
+    upper = capital(word.byte(0))
+    if language == "Math" {
+        if ["impl" "let" "var" "if" "else" "self"].contains(word) {
+            return Some(Keyword)
+        }
+        if upper {
+            if (previous == "let" or word.size > 1) and word == word.uppercase {
+                return Some(Constant)
+            }
+            return Some(Type)
+        }
+        if next == '(' or (head and (next == 123 or (next == '-' and following == '>'))) {
+            return Some(Function)
+        }
+        return None
+    }
+    if language == "Markdown" {
+        return None
+    }
+    if language == "HTML" or language == "XML" {
+        if next == '=' {
+            return Some(Parameter)
+        }
+        return None
+    }
+    if language == "Rust" and ["Copy" "Send" "Sized" "Sync" "Drop" "Fn" "FnMut" "FnOnce" "Box" "ToOwned" "Clone" "PartialEq" "PartialOrd" "Eq" "Ord" "AsRef" "AsMut" "Into" "From" "Default" "Iterator" "Extend" "IntoIterator" "DoubleEndedIterator" "ExactSizeIterator" "Option" "Some" "None" "Result" "Ok" "Err" "SliceConcatExt" "String" "ToString" "Vec"].contains(word) {
+        return Some(Type)
+    }
+    if ["true" "false" "None" "True" "False" "nil" "null" "undefined"].contains(word) {
+        return Some(Constant)
+    }
+    if language == "TOML" and next == '=' {
+        return Some(Type)
+    }
+    if language == "Makefile" and next == ':' and following != '=' {
+        return Some(Function)
+    }
+    if language == "YAML" and next == ':' {
+        return Some(Parameter)
+    }
+    if language == "SQL" {
+        if ["select" "from" "where" "insert" "update" "delete" "into" "join" "as" "order" "by" "create" "table" "values" "set" "and" "or"].contains(word.lowercase) {
+            return Some(Keyword)
+        }
+        if next == '(' {
+            return Some(Function)
+        }
+        return None
+    }
+    if language == "Dockerfile" and head {
+        return Some(Keyword)
+    }
+    if keyword(language, word) {
+        return Some(Keyword)
+    }
+    if ["fn" "def" "function" "func" "fun"].contains(previous) {
+        return Some(Function)
+    }
+    if language == "Rust" {
+        if ["Self" "i8" "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize" "f32" "f64" "bool" "char" "str" "_"].contains(word) {
+            return Some(Keyword)
+        }
+        if upper and word.size > 1 and word == word.uppercase {
+            return Some(Constant)
+        }
+        if ["mod" "enum" "struct" "trait" "type" "impl"].contains(previous) {
+            return Some(Type)
+        }
+        if not upper and next == '(' {
+            return Some(Function)
+        }
+        return None
+    }
+    if upper or ["int" "void" "char" "bool" "str" "float" "double" "usize" "i32" "u32" "i64" "u64" "f32" "f64"].contains(word) {
+        return Some(Type)
+    }
+    if next == ':' and following != ':' {
+        return Some(Parameter)
+    }
+    if word == "self" or word == "this" {
+        return Some(Keyword)
+    }
+    if next == '(' {
+        return Some(Function)
+    }
+    None
+}
+
+keyword(language: Text, word: Text) -> Bool {
+    if ["TOML" "Makefile" "JSON" "YAML" "CSS" "Dockerfile"].contains(language) {
+        return false
+    }
+    if ["if" "else" "while" "for" "break" "continue" "return"].contains(word) {
+        return true
+    }
+    if language == "Rust" {
+        return ["fn" "let" "mut" "in" "struct" "enum" "impl" "match" "pub" "use" "mod" "as" "ref" "async" "await" "move" "trait" "type" "const" "static" "unsafe" "extern" "loop" "where" "dyn" "super" "crate"].contains(word)
+    }
+    if language == "Hilen" {
+        return ["fn" "in" "and" "or" "not" "xor" "shl" "shr" "import" "static" "struct" "enum" "impl" "const" "let" "mut" "match" "test"].contains(word)
+    }
+    if language == "Python" {
+        return ["def" "class" "in" "elif" "and" "or" "not" "is" "import" "from" "as" "try" "except" "finally" "raise" "with" "pass" "yield" "async" "await" "lambda" "assert" "del" "global" "nonlocal" "match" "case"].contains(word)
+    }
+    if language.starts_with("JavaScript") or language.starts_with("TypeScript") {
+        return ["function" "class" "let" "var" "const" "in" "of" "import" "from" "export" "as" "async" "await" "new" "switch" "case" "try" "catch" "throw" "yield" "interface" "extends" "type" "default" "typeof" "instanceof" "static" "enum"].contains(word)
+    }
+    ["func" "fun" "function" "def" "class" "let" "var" "const" "in" "and" "or" "not" "import" "static" "struct" "enum" "as" "async" "await" "type" "export" "new" "switch" "case" "try" "catch" "throw" "yield" "package" "public" "private" "interface" "extends" "do" "end" "then" "local" "fi" "done"].contains(word)
+}

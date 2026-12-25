@@ -1,0 +1,60 @@
+import std.text
+
+language_for_file(path: Text) -> Text {
+    parts = path.replace("\\", "/").split("/")
+    name = parts[parts.count - 1].lowercase
+    if ["makefile" "gnumakefile"].contains(name) {
+        return "Makefile"
+    }
+    if ["dockerfile" "containerfile"].contains(name) {
+        return "Dockerfile"
+    }
+    if [".bashrc" ".zshrc" ".profile"].contains(name) {
+        return "Shell"
+    }
+    fields = name.split(".")
+    if fields.count < 2 {
+        return ""
+    }
+    language_for_name(fields[fields.count - 1])
+}
+
+language_for_name(name: Text) -> Text {
+    key = name.trim.lowercase
+    for group in [
+        "Hilen hl"
+        "Math"
+        "Rust rs"
+        "Makefile make mk"
+        "Dockerfile"
+        "Shell sh bash zsh"
+        "TypeScriptReact tsx"
+        "JavaScriptReact jsx"
+        "TypeScript ts mts cts"
+        "JavaScript js mjs cjs"
+        "TOML"
+        "JSON"
+        "YAML yml"
+        "HTML htm"
+        "XML svg"
+        "CSS"
+        "Python py pyw"
+        "Markdown md mdx"
+        "Diff patch"
+        "C h"
+        "C++ cpp cc cxx hpp hh hxx"
+        "C# cs csharp"
+        "Java"
+        "Kotlin kt kts"
+        "Swift"
+        "Go golang"
+        "Ruby rb"
+        "SQL"
+        "Lua"
+    ] {
+        if group.lowercase.words.contains(key) {
+            return group.words[0].clone()
+        }
+    }
+    ""
+}

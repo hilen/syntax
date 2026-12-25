@@ -1,0 +1,279 @@
+import std.text
+
+matches_at(text: Text, at: I64, marker: Text) {
+    if at + marker.size > text.size {
+        return false
+    }
+    for i = 0..marker.size {
+        if text.byte(at + i) != marker.byte(i) {
+            return false
+        }
+    }
+    true
+}
+
+line_marker(language: Text) -> Text {
+    if ["Python" "TOML" "Makefile" "Shell" "Ruby" "YAML" "Dockerfile"].contains(language) {
+        return "#"
+    }
+    if language == "SQL" or language == "Lua" {
+        return "--"
+    }
+    if ["JSON" "CSS" "HTML" "XML" "Markdown"].contains(language) {
+        return ""
+    }
+    "//"
+}
+
+opening(text: Text, at: I64, language: Text, marker: Text) -> ParseState {
+    c = text.byte(at)
+    if language == "Lua" and matches_at(text, at, "--[[") {
+        return ParseState { closer: "]]" depth: 1 }
+    }
+    if not marker.is_empty and matches_at(text, at, marker) {
+        return ParseState { closer: "\n" depth: 1 }
+    }
+    if c == '/' and (marker == "//" or language == "SQL" or language == "CSS") and matches_at(text, at, "/*") {
+        return ParseState { closer: "*/" depth: 1 }
+    }
+    if c == '<' and ["HTML" "XML" "Markdown"].contains(language) and matches_at(text, at, "<!--") {
+        return ParseState { closer: "-->" depth: 1 }
+    }
+    if language == "Math" or (language == "Markdown" and c != 96) {
+        return ParseState {}
+    }
+    if language == "Hilen" and c == '#' {
+        end = at + 1
+        while peek(text, end) == '#' { end++ }
+        if peek(text, end) == 96 {
+            return ParseState { closer: letter(96) + text.part(at, end - 1) }
+        }
+    }
+    if language == "Rust" and c == 'r' {
+        end = at + 1
+        while peek(text, end) == '#' { end++ }
+        if peek(text, end) == 34 {
+            if end == at + 1 {
+                return ParseState { closer: "\"" }
+            }
+            return ParseState { closer: "\"" + text.part(at + 1, end - 1) }
+        }
+    }
+    if c == 34 or c == 39 or (c == 96 and language != "Rust") {
+        if c == 39 and language == "Rust" and name_byte(peek(text, at + 1)) {
+            end = at + 1
+            while name_byte(peek(text, end)) { end++ }
+            if peek(text, end) != 39 {
+                return ParseState {}
+            }
+        }
+        quote = text.part(at, at).clone()
+        if ["Python" "TOML" "Java" "Kotlin" "Swift" "Markdown"].contains(language) and peek(text, at + 1) == c and peek(text, at + 2) == c {
+            quote = quote + quote + quote
+        }
+        return ParseState { closer: quote escapes: c != 96 and not (language == "TOML" and c == 39) }
+    }
+    ParseState {}
+}
+
+ParsedLine {
+    consume(start: I64, from: I64, language: Text) {
+        at = from
+        kind = Token.String
+        if after.depth > 0 {
+            kind = Token.Comment
+        }
+        part = start
+        while at < source.size {
+            if after.escapes and source.byte(at) == 92 and at + 1 < source.size {
+                end = at + 2
+                if language == "Rust" {
+                    end = rust_escape_end(source, at)
+                    if end > at {
+                        paint(part, at, String)
+                        paint(at, end, Constant)
+                        part = end
+                    } else {
+                        end = at + 2
+                    }
+                }
+                at = end
+            } else if matches_at(source, at, after.closer) {
+                at += after.closer.size
+                if after.depth <= 1 {
+                    after = ParseState { tag: after.tag format_argument: after.format_argument }
+                    break
+                }
+                after.depth--
+            } else if after.depth > 0 and after.closer == "*/" and (language == "Rust" or language == "Swift") and matches_at(source, at, "/*") {
+                after.depth++
+                at += 2
+            } else if after.format and (source.byte(at) == 123 or source.byte(at) == 125) {
+                end = placeholder_end(source, at)
+                if end > at {
+                    paint(part, at, String)
+                    paint(at, end, Constant)
+                    part = end
+                    at = end
+                } else {
+                    at++
+                }
+            } else {
+                at++
+            }
+        }
+        paint(part, at, kind)
+        scope(start, at, kind)
+        if after.closer == "\n" {
+            after = ParseState { tag: after.tag format_argument: after.format_argument }
+        }
+        at
+    }
+}
+
+scan_line(language: Text, source: Text, state: ParseState) {
+    line = ParsedLine { source: source.clone() before: state.clone() after: state }
+    if language.is_empty {
+        return line
+    }
+    if language == "Diff" {
+        if source.starts_with("+") {
+            line.add(0, source.size, Inserted)
+        } else if source.starts_with("-") {
+            line.add(0, source.size, Deleted)
+        }
+        return line
+    }
+    if language == "Markdown" and line.after.closer.is_empty and source.starts_with("#") {
+        line.add(0, source.size, Keyword)
+        return line
+    }
+    marker = line_marker(language)
+    react = language == "TypeScriptReact" or language == "JavaScriptReact"
+    rust = language == "Rust"
+    at = 0
+    head = true
+    previous = ""
+    while at < source.size {
+        start = at
+        c = source.byte(at)
+        if not line.after.closer.is_empty {
+            at = line.consume(start, start, language)
+        } else if c <= 32 {
+            at++
+            continue
+        } else {
+            tag = line.after.tag
+            argument = line.after.format_argument
+            line.after = opening(source, at, language, marker)
+            line.after.tag = tag
+            line.after.format_argument = argument
+            if not line.after.closer.is_empty {
+                width = line.after.closer.size
+                if line.after.closer == "\n" {
+                    width = marker.size
+                } else if line.after.closer == "-->" or line.after.closer == "]]" {
+                    width = 4
+                }
+                if rust and line.after.depth == 0 {
+                    line.after.format = argument == 1
+                    if argument == 1 {
+                        line.after.format_argument = 0
+                    }
+                }
+                if rust and c == 'r' {
+                    first = line.tokens.count
+                    at = line.consume(start, at + width + 1, language)
+                    line.tokens[first].prefix = 1
+                    line.scopes[line.scopes.count - 1].prefix = 1
+                } else {
+                    at = line.consume(start, at + width, language)
+                }
+            } else if digit(c) {
+                at = number_end(source, start, language == "Math")
+                line.add(start, at, Number)
+            } else if name_byte(c) {
+                while name_byte(peek(source, at)) { at++ }
+                word = source.part(start, at - 1)
+                next = skip_space(source, at)
+                if rust and peek(source, at) == '!' and [40 91 123].contains(I64(peek(source, skip_space(source, at + 1)))) {
+                    at++
+                    line.add(start, at, Function)
+                    if ["print" "println" "eprint" "eprintln" "format"].contains(word) {
+                        line.after.format_argument = 1
+                    } else if word == "write" or word == "writeln" {
+                        line.after.format_argument = 2
+                    }
+                } else if (tag or language == "HTML" or language == "XML") and start > 0 and (source.byte(start - 1) == '<' or (start > 1 and matches_at(source, start - 2, "</"))) {
+                    line.add(start, at, Type)
+                } else if tag and next < source.size and source.byte(next) == '=' {
+                    line.add(start, at, Constant)
+                } else {
+                    word_kind(language, word, previous, head, peek(source, next), peek(source, next + 1)) {
+                        Some(kind) { line.add(start, at, kind) }
+                        None {}
+                    }
+                }
+                previous = word.clone()
+                head = false
+                continue
+            } else if rust and c == ',' and argument > 0 {
+                line.after.format_argument--
+                at++
+            } else if rust and (c == ')' or c == ';') {
+                line.after.format_argument = 0
+                at++
+            } else if (rust or language == "Python") and matches_at(source, at, "->") {
+                at += 2
+            } else if react and c == '<' and (name_byte(peek(source, at + 1)) or peek(source, at + 1) == '/') {
+                line.after.tag = true
+                at++
+                if peek(source, at) == '/' {
+                    at++
+                }
+            } else if tag and (c == '>' or matches_at(source, at, "/>")) {
+                line.after.tag = false
+                if c == '/' {
+                    at++
+                }
+                at++
+            } else if language == "Makefile" and c == ':' and peek(source, at + 1) != '=' {
+                at++
+                if peek(source, at) == ':' {
+                    at++
+                }
+                line.add(start, at, Keyword)
+                at = skip_space(source, at)
+                begin = at
+                while at < source.size and source.byte(at) != '#' and source.byte(at) != ';' and source.byte(at) != 10 { at++ }
+                if at > begin {
+                    line.add(begin, at, String)
+                }
+            } else if (rust and matches_at(source, at, "..")) or (language == "Python" and matches_at(source, at, ":=")) {
+                line.tokens.append(Span { start: at end: at + 2 kind: Keyword operator: true })
+                at += 2
+            } else if operator_byte(language, c) {
+                line.tokens.append(Span { start: at end: at + 1 kind: Keyword operator: true })
+                at++
+            } else {
+                at++
+            }
+        }
+        previous = ""
+        head = false
+    }
+    line
+}
+
+operator_byte(language: Text, c: U8) {
+    if language == "Rust" {
+        return "+-*/%=!<>&|^~?@#$".contains(letter(I64(c)))
+    }
+    if language == "Python" {
+        return "+-*/%=!<>&|^~@".contains(letter(I64(c)))
+    }
+    if language.starts_with("TypeScript") or language.starts_with("JavaScript") {
+        return "+-*/%=!<>&|^~?".contains(letter(I64(c)))
+    }
+    false
+}

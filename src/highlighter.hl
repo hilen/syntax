@@ -1,0 +1,193 @@
+import std.text
+
+Token {
+    Comment
+    String
+    Number
+    Constant
+    Keyword
+    Function
+    Parameter
+    Type
+    Inserted
+    Deleted
+}
+
+TextColor {
+    start: I64
+    end: I64
+    kind: Token
+    light: Text
+    dark: Text
+}
+
+CodeScope {
+    start: I64
+    end: I64
+    comment: Bool
+}
+
+ParseState {
+    closer: Text = ""
+    depth: I64 = 0
+    escapes: Bool = false
+    format: Bool = false
+    format_argument: I64 = 0
+    tag: Bool = false
+}
+
+Span {
+    start: I64
+    end: I64
+    kind: Token
+    operator: Bool = false
+    prefix: I64 = 0
+}
+
+ParsedLine {
+    source: Text
+    before: ParseState
+    after: ParseState
+    tokens: [Span] = []
+    scopes: [Span] = []
+}
+
+CodeHighlighter {
+    language: Text
+    active_language: Text = ""
+    scopes: [CodeScope] = []
+    reparsed_lines: I64 = 0
+    stream: ParseState = ParseState {}
+    cache: [ParsedLine] = []
+}
+
+for_file(path: Text) = CodeHighlighter { language: language_for_file(path) }
+
+for_language(name: Text) = CodeHighlighter { language: language_for_name(name) }
+
+code_highlighter(name: Text, file: Bool) -> Result<CodeHighlighter> {
+    if file {
+        return Ok(for_file(name))
+    }
+    Ok(for_language(name))
+}
+
+source_lines(text: Text) {
+    lines: [Text] = []
+    start = 0
+    for i = 0..text.size {
+        if text.byte(i) == 10 {
+            lines.append(text.part(start, i).clone())
+            start = i + 1
+        }
+    }
+    if start < text.size {
+        lines.append(text.part(start, text.size - 1).clone())
+    }
+    lines
+}
+
+CodeHighlighter {
+    reset {
+        active_language = language.clone()
+        stream = ParseState {}
+        cache = []
+        scopes = []
+        reparsed_lines = 0
+    }
+
+    collect(line: ParsedLine, offset: I64, colors: [TextColor], display: Bool) {
+        merge = display and language != "Math" and language != "Hilen"
+        for item in line.tokens {
+            if not display and item.operator {
+                continue
+            }
+            start = offset + item.start
+            if display and item.prefix > 0 {
+                emit_color(colors, start, start + item.prefix, Keyword, merge)
+                start += item.prefix
+            }
+            emit_color(colors, start, offset + item.end, item.kind, merge)
+        }
+        for scope in line.scopes {
+            start = offset + scope.start
+            if display {
+                start += scope.prefix
+            }
+            comment = scope.kind == Token.Comment
+            last = scopes.count - 1
+            if merge and last >= 0 and scopes[last].comment == comment and scopes[last].end == start {
+                scopes[last].end = offset + scope.end
+                continue
+            }
+            scopes.append(CodeScope {
+                start: start
+                end: offset + scope.end
+                comment: comment
+            })
+        }
+    }
+
+    runs(text: Text) = scan_stream(text, false)
+
+    display_runs(text: Text) = scan_stream(text, true)
+
+    parse(text: Text) = scan_document(text, false)
+
+    display_parse(text: Text) = scan_document(text, true)
+
+    scan_stream(text: Text, display: Bool) {
+        if active_language != language {
+            reset()
+        }
+        scopes = []
+        colors: [TextColor] = []
+        offset = 0
+        for source in source_lines(text) {
+            line = scan_line(language, source, stream.clone())
+            stream = line.after.clone()
+            collect(line, offset, colors, display)
+            offset += line.source.size
+        }
+        colors
+    }
+
+    scan_document(text: Text, display: Bool) {
+        if active_language != language {
+            reset()
+        }
+        lines = source_lines(text)
+        delta = cache.count - lines.count
+        suffix = lines.count
+        while suffix > 0 and suffix + delta > 0 and lines[suffix - 1] == cache[suffix + delta - 1].source {
+            suffix--
+        }
+        scopes = []
+        reparsed_lines = 0
+        colors: [TextColor] = []
+        updated: [ParsedLine] = []
+        state = ParseState {}
+        offset = 0
+        for i = 0..lines.count {
+            old = i
+            if i >= suffix {
+                old += delta
+            }
+            if old < cache.count and lines[i] == cache[old].source and state.same(cache[old].before) {
+                updated.append(cache[old].clone())
+            } else {
+                updated.append(scan_line(language, lines[i].clone(), state.clone()))
+                reparsed_lines++
+            }
+            state = updated[i].after.clone()
+            collect(updated[i], offset, colors, display)
+            offset += lines[i].size
+        }
+        cache = updated
+        colors
+    }
+}
+
+ParseState {
+    same(other: ParseState) = closer == other.closer and depth == other.depth and escapes == other.escapes and format == other.format and tag == other.tag and format_argument == other.format_argument
+}

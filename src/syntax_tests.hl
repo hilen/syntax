@@ -1,0 +1,187 @@
+import std.text
+
+test syntax_file_names {
+    expect(language_for_file("a.rs") == "Rust")
+    expect(language_for_file("src/ui/main.rs") == "Rust")
+    expect(language_for_file("C:\\work\\main.RS") == "Rust")
+    expect(language_for_file("Makefile") == "Makefile")
+    expect(language_for_file("build/Makefile") == "Makefile")
+    expect(language_for_file("x.tsx") == "TypeScriptReact")
+    expect(language_for_file("x.ts") == "TypeScript")
+    expect(language_for_file("index.d.ts") == "TypeScript")
+    expect(language_for_file("conf.toml") == "TOML")
+    expect(language_for_file("page.html") == "HTML")
+    expect(language_for_file("run.py") == "Python")
+    expect(language_for_file("notes.md") == "Markdown")
+    expect(language_for_file("area.MATH") == "Math")
+    expect(language_for_file("a.hl") == "Hilen")
+    expect(language_for_file("math") == "")
+    expect(language_for_file("x.rs/notes.unknown") == "")
+    expect(language_for_name("no-such-language") == "")
+    expect(language_for_name("rs") == "Rust")
+    expect(language_for_name("HiLen") == "Hilen")
+}
+
+test syntax_style_and_scopes {
+    rust = code_highlighter("src/main.rs", true)?
+    colors = rust.runs("fn main() " + letter(123) + " let s = \"a\"; " + letter(125) + " // go")
+    expect(colors.count == 5)
+    expect(colors[0].kind == Token.Keyword and colors[0].light == "#8250df")
+    expect(colors[1].kind == Token.Function and colors[1].dark == "#61afef")
+    expect(colors[4].kind == Token.Comment and colors[4].dark == "#7c8696")
+    runs = rust.runs("let s = \"ab\"; // c")
+    expect(runs.count == 3)
+    expect(runs[2].end == 18)
+    expect(rust.scopes.count == 2)
+    expect(rust.scopes[0].start == 8 and rust.scopes[0].end == 12 and not rust.scopes[0].comment)
+    expect(rust.scopes[1].start == 14 and rust.scopes[1].end == 19 and rust.scopes[1].comment)
+    expect(rust.runs("let y = 2;")[0].kind == Token.Keyword)
+    expect(rust.runs("x /* a */").count == 1)
+    expect(rust.scopes[0].start == 2 and rust.scopes[0].end == 9)
+    expect(rust.runs("").is_empty)
+    expect(rust.runs("\n").is_empty)
+}
+
+test syntax_unicode_ranges {
+    parser = for_language("hl")
+    source = "name: Text = \"ą//🚀\" // fn"
+    colors = parser.parse(source)
+    expect(colors.count == 4)
+    expect(colors[0].kind == Token.Parameter)
+    expect(colors[1].kind == Token.Type)
+    expect(colors[2].kind == Token.String)
+    expect(colors[2].start == 13 and colors[2].end == 23)
+    expect(source.part(colors[2].start, colors[2].end - 1) == "\"ą//🚀\"")
+    expect(colors[3].kind == Token.Comment and colors[3].start == 24 and colors[3].end == source.size)
+    expect(parser.scopes[1].end == source.size + 1)
+}
+
+test syntax_stream {
+    rust = for_file("test.rs")
+    expect(rust.runs("/* open").count == 1)
+    expect(rust.runs("let x = 1;")[0].kind == Token.Comment)
+    copy = rust.clone()
+    expect(copy.runs("*/ let y = 2;")[1].kind == Token.Keyword)
+    expect(rust.runs("let z = 3;").count == 1)
+    rust.reset()
+    expect(rust.runs("let s = \"ab")[0].kind == Token.Keyword)
+    expect(rust.scopes[0].start == 8 and rust.scopes[0].end == 12)
+    expect(rust.runs("cd\";")[0].kind == Token.String)
+    expect(rust.scopes[0].start == 0 and rust.scopes[0].end == 3)
+    expect(rust.runs("// a\nlet b;\n")[0].end == 5)
+    expect(rust.scopes[0].end == 5)
+}
+
+test syntax_multiline {
+    python = for_file("test.py")
+    colors = python.parse("s = \"\"\"a\n# b\nc\"\"\" # tail")
+    expect(colors.count == 4)
+    expect(colors[1].kind == Token.String and colors[1].start == 9 and colors[1].end == 13)
+    expect(colors[3].kind == Token.Comment)
+    rust = for_language("rs")
+    raw = rust.parse("r##\"a\"#\n// b\"## let x = 1;")
+    expect(raw.count == 4 and raw[1].kind == Token.String and raw[2].kind == Token.Keyword)
+    nested = rust.parse("/* a /* b */\nlet x */ true")
+    expect(nested.count == 3 and nested[1].kind == Token.Comment and nested[2].kind == Token.Constant)
+}
+
+compare_parse(parser: CodeHighlighter, text: Text, changed: I64) {
+    actual = parser.parse(text)
+    fresh = for_language(parser.language)
+    expected = fresh.parse(text)
+    expect(parser.reparsed_lines == changed)
+    expect(actual.count == expected.count)
+    for i = 0..actual.count {
+        expect(actual[i].start == expected[i].start and actual[i].end == expected[i].end)
+        expect(actual[i].kind == expected[i].kind)
+        expect(actual[i].light == expected[i].light and actual[i].dark == expected[i].dark)
+    }
+    expect(parser.scopes.count == fresh.scopes.count)
+    for i = 0..parser.scopes.count {
+        expect(parser.scopes[i].start == fresh.scopes[i].start and parser.scopes[i].end == fresh.scopes[i].end)
+        expect(parser.scopes[i].comment == fresh.scopes[i].comment)
+    }
+}
+
+test syntax_incremental {
+    parser = for_file("a.rs")
+    tail = "let y = 2;\n*/\nfn end()"
+    compare_parse(parser, "let x = 1;\n" + tail, 4)
+    compare_parse(parser, "let x = 1;\n" + tail, 0)
+    compare_parse(parser, "// 🚀\n" + tail, 1)
+    compare_parse(parser, "// 🚀\n/*\n" + tail, 3)
+    compare_parse(parser, "// 🚀\n" + tail, 2)
+    compare_parse(parser, tail, 0)
+    compare_parse(parser, "", 0)
+    compare_parse(parser, "\"one\n\nthree\"\nlet z = 0;", 4)
+    compare_parse(parser, "\"one\"\n\nthree\"\nlet z = 0;", 4)
+}
+
+test syntax_reference_rows {
+    make = for_file("Makefile")
+    expect(make.runs("build: main.o # links the app").count > 1)
+    tsx = for_file("web/x.tsx")
+    expect(tsx.runs("const row = <Row count=" + letter(123) + "3" + letter(125) + " />; // a view").count > 1)
+    toml = for_file("conf.toml")
+    expect(toml.runs("name = \"banda\" # the app").count > 1)
+    expect(toml.runs("# say ").count == 1)
+    expect(toml.scopes[0].start == 0 and toml.scopes[0].end == 7)
+    expect(toml.runs("a = \"x\" # y\n").count == 3)
+    expect(toml.scopes[0].start == 4 and toml.scopes[0].end == 7)
+    expect(toml.scopes[1].start == 8 and toml.scopes[1].end == 12)
+    plain = for_file("notes.unknown")
+    expect(plain.runs("let plain = 1; // no language, no color").is_empty)
+    diff = for_language("diff")
+    colors = diff.parse("- old\n+ new\n")
+    expect(colors.count == 2 and colors[0].kind == Token.Deleted and colors[1].kind == Token.Inserted)
+    html = for_file("page.html")
+    expect(html.parse("<div id=\"x\">hi</div>").count == 4)
+}
+
+test syntax_math_rows {
+    parser = for_file("examples/area.math")
+    expect(parser.runs("// The area of a circle.").count == 1)
+    expect(parser.runs("let TAU = 2 * 3.14159;").count == 4)
+    expect(parser.runs("area(radius: R) -> R " + letter(123) + " TAU / 2 * radius^2 " + letter(125)).count == 6)
+    expect(parser.runs("Point " + letter(123) + " x: R, y: R " + letter(125)).count == 3)
+    expect(parser.runs("main " + letter(123) + " let z = 4i; if z.r < 1.5e-7 " + letter(123) + " print(area(3)); " + letter(125) + letter(125)).count == 8)
+    expect(parser.runs("fn struct").is_empty)
+    expect(parser.runs("let I = 1i;")[1].kind == Token.Constant)
+    numbers = parser.runs("2x 3e 4i 4in")
+    expect(numbers.count == 4)
+    expect(numbers[0].end == 1 and numbers[1].end == 4 and numbers[2].end == 8 and numbers[3].end == 10)
+}
+
+test syntax_hilen {
+    parser = for_language("hilen")
+    colors = parser.parse("fn view_frame(self: View, w: F32, h: F32) -> Rect")
+    expected = [Token.Keyword Token.Function Token.Parameter Token.Type Token.Parameter Token.Type Token.Parameter Token.Type Token.Type]
+    expect(colors.count == expected.count)
+    for i = 0..colors.count { expect(colors[i].kind == expected[i]) }
+    tick = letter(96)
+    source = "##" + tick + "a" + tick + "#\n// b" + tick + "## // tail"
+    raw = parser.parse(source)
+    expect(raw.count == 3 and raw[0].kind == Token.String and raw[1].kind == Token.String and raw[2].kind == Token.Comment)
+    escaped = parser.parse("\"a\\\"//\" // tail")
+    expect(escaped.count == 2 and escaped[0].end == 7 and escaped[1].start == 8)
+}
+
+test syntax_incremental_python {
+    parser = for_file("file.py")
+    crlf = letter(13) + "\n"
+    tail = "a" + crlf + "# b" + crlf + "\"\"\"" + crlf + "return 1"
+    compare_parse(parser, "\"\"\"" + crlf + tail, 5)
+    compare_parse(parser, "x = \"\"\"" + crlf + tail, 1)
+    compare_parse(parser, "# 🚀" + crlf + tail, 5)
+    compare_parse(parser, "# 🚀" + crlf + tail + "\n", 1)
+    compare_parse(parser, "# 🚀" + crlf + tail, 1)
+}
+
+test syntax_change_language {
+    parser = for_language("rust")
+    expect(parser.parse("let x = 1")[0].kind == Token.Keyword)
+    expect(parser.runs("/*")[0].kind == Token.Comment)
+    parser.language = language_for_name("py")
+    expect(parser.parse("let x = 1")[0].kind == Token.Number)
+    expect(parser.runs("def f():")[0].kind == Token.Keyword)
+}
