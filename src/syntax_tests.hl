@@ -23,7 +23,7 @@ test syntax_file_names {
 }
 
 test syntax_style_and_scopes {
-    rust = code_highlighter("src/main.rs", true)?
+    rust = syntax_highlighter("src/main.rs", true)?
     colors = rust.runs("fn main() " + letter(123) + " let s = \"a\"; " + letter(125) + " // go")
     expect(colors.count == 5)
     expect(colors[0].kind == Token.Keyword and colors[0].light == "#8250df")

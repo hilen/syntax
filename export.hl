@@ -4,6 +4,6 @@ Token
 TextColor
 CodeScope
 CodeHighlighter
-code_highlighter
 for_file
 for_language
+syntax_highlighter

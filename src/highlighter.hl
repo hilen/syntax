@@ -65,7 +65,7 @@ for_file(path: Text) = CodeHighlighter { language: language_for_file(path) }
 
 for_language(name: Text) = CodeHighlighter { language: language_for_name(name) }
 
-code_highlighter(name: Text, file: Bool) -> Result<CodeHighlighter> {
+syntax_highlighter(name: Text, file: Bool) -> Result<CodeHighlighter> {
     if file {
         return Ok(for_file(name))
     }
