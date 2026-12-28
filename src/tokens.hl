@@ -62,6 +62,18 @@ digit(c: U8) = c >= '0' and c <= '9'
 
 capital(c: U8) = c >= 'A' and c <= 'Z'
 
+constant_name(word: Text) {
+    if word.size < 2 or word != word.uppercase {
+        return false
+    }
+    for byte in word.bytes {
+        if digit(byte) {
+            return false
+        }
+    }
+    true
+}
+
 name_byte(c: U8) = capital(c) or digit(c) or (c >= 'a' and c <= 'z') or c == '_' or c >= 128
 
 skip_space(text: Text, start: I64) {
@@ -159,6 +171,14 @@ word_kind(language: Text, word: Text, previous: Text, head: Bool, next: U8, foll
     if ["fn" "def" "function" "func" "fun"].contains(previous) {
         return Some(Function)
     }
+    if language == "Hilen" {
+        if upper and constant_name(word) {
+            return Some(Constant)
+        }
+        if not upper and (head or previous == "async") and next == '-' and following == '>' {
+            return Some(Function)
+        }
+    }
     if language == "Rust" {
         if ["Self" "i8" "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize" "f32" "f64" "bool" "char" "str" "_"].contains(word) {
             return Some(Keyword)
@@ -200,7 +220,7 @@ keyword(language: Text, word: Text) -> Bool {
         return ["fn" "let" "mut" "in" "struct" "enum" "impl" "match" "pub" "use" "mod" "as" "ref" "async" "await" "move" "trait" "type" "const" "static" "unsafe" "extern" "loop" "where" "dyn" "super" "crate"].contains(word)
     }
     if language == "Hilen" {
-        return ["fn" "in" "and" "or" "not" "xor" "shl" "shr" "import" "static" "struct" "enum" "impl" "const" "let" "mut" "match" "test"].contains(word)
+        return ["fn" "in" "and" "or" "not" "xor" "shl" "shr" "import" "static" "struct" "enum" "impl" "const" "let" "mut" "match" "test" "async"].contains(word)
     }
     if language == "Python" {
         return ["def" "class" "in" "elif" "and" "or" "not" "is" "import" "from" "as" "try" "except" "finally" "raise" "with" "pass" "yield" "async" "await" "lambda" "assert" "del" "global" "nonlocal" "match" "case"].contains(word)

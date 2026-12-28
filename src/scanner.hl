@@ -25,6 +25,26 @@ line_marker(language: Text) -> Text {
     "//"
 }
 
+hilen_generic_call(text: Text, start: I64) {
+    depth = 1
+    at = start + 1
+    while at < text.size {
+        byte = text.byte(at)
+        if byte == '<' {
+            depth++
+        } else if byte == '>' {
+            depth--
+            if depth == 0 {
+                return peek(text, skip_space(text, at + 1)) == '('
+            }
+        } else if not name_byte(byte) and not [9 32 38 44 46 63 91 93].contains(I64(byte)) {
+            return false
+        }
+        at++
+    }
+    false
+}
+
 opening(text: Text, at: I64, language: Text, marker: Text) -> ParseState {
     c = text.byte(at)
     if language == "Lua" and matches_at(text, at, "--[[") {
@@ -208,6 +228,8 @@ scan_line(language: Text, source: Text, state: ParseState) {
                     line.add(start, at, Type)
                 } else if tag and next < source.size and source.byte(next) == '=' {
                     line.add(start, at, Constant)
+                } else if language == "Hilen" and not capital(c) and (peek(source, next) == '<' and hilen_generic_call(source, next) or word == "await" and start > 0 and source.byte(start - 1) == '.') {
+                    line.add(start, at, Function)
                 } else {
                     word_kind(language, word, previous, head, peek(source, next), peek(source, next + 1)) {
                         Some(kind) { line.add(start, at, kind) }
